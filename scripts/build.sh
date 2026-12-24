@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
+npm ci
+npm run build
+node scripts/check-ui.mjs
 go test -race ./...
 go vet ./...
 mkdir -p dist/bin

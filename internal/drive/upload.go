@@ -46,8 +46,12 @@ func (f *folder) upload(parent *os.File, r Request) (Result, error) {
 		}
 		return Result{Done: true}, f.private.Sync()
 	}
+	if r.Op != "status" && r.Size > int64(f.policy.MaxUploadGiB)<<30 {
+		return Result{}, Quota
+	}
 	file, err := openAt(f.private, staging, unix.O_RDWR, 0)
-	if errors.Is(err, fs.ErrNotExist) {
+	newFile := errors.Is(err, fs.ErrNotExist)
+	if newFile {
 		if r.Op == "status" || r.Op == "commit" {
 			dst, openErr := openAt(parent, filepath.Base(r.Path), unix.O_RDONLY, 0)
 			if openErr == nil {
@@ -71,6 +75,9 @@ func (f *folder) upload(parent *os.File, r Request) (Result, error) {
 		if _, err = expected(parent, r); err != nil {
 			return Result{}, err
 		}
+		if err = f.reserve(int64(len(r.Data)), true); err != nil {
+			return Result{}, err
+		}
 		file, err = openAt(f.private, staging, unix.O_CREAT|unix.O_EXCL|unix.O_RDWR, 0600)
 	}
 	if err != nil {
@@ -88,8 +95,10 @@ func (f *folder) upload(parent *os.File, r Request) (Result, error) {
 		if r.Offset != e.Size {
 			return Result{}, Conflict
 		}
-		if err = f.reserve(int64(len(r.Data))); err != nil {
-			return Result{}, err
+		if !newFile {
+			if err = f.reserve(int64(len(r.Data)), false); err != nil {
+				return Result{}, err
+			}
 		}
 		if _, err = file.WriteAt(r.Data, r.Offset); err != nil {
 			return Result{}, err

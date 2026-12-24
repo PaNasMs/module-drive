@@ -16,9 +16,9 @@ assert os.environ.get('GITHUB_REF_TYPE') != 'tag' or os.environ['GITHUB_REF_NAME
 server = (root / 'dist/bin/server').read_bytes()
 assert server[:6] == b'\x7fELF\x02\x01' and struct.unpack('<H', server[18:20])[0] == {'arm64': 183, 'amd64': 62}[architecture]
 payload = {'bin/server': server, 'LICENSE': (root / 'LICENSE').read_bytes(), 'NOTICE': (root / 'NOTICE').read_bytes()}
-for path in (root / 'ui').rglob('*'):
+for path in (root / 'dist/ui').rglob('*'):
     if path.is_file():
-        payload[path.relative_to(root).as_posix()] = path.read_bytes()
+        payload[path.relative_to(root / 'dist').as_posix()] = path.read_bytes()
 manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}
 output = root / 'dist' / f"drive-{manifest['version']}-{architecture}.unsigned.zip"
 with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
