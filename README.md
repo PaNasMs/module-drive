@@ -36,8 +36,14 @@ reuse persistent grants.
 
 Send JSON to `POST /api/v1/drive/sync`. Include `Authorization: Bearer <token>`,
 `Content-Type: application/json`, `X-PaNasMs-Request: 1` and the matching Origin.
-Omit cookies and query parameters. If a proxy terminates HTTPS, validate the
-external origin before translating it to the core listener's origin.
+Omit cookies and query parameters. Drive requires TLS on the core listener or a direct loopback connection
+for both enrollment and sync. A proxy on a different host must use HTTPS to
+the NAS. A local TLS proxy may forward to loopback after verifying the
+external origin and translating it to the core listener's origin.
+
+Use Drive 0.1.1 or later. The core verifies the grant over the module
+socket before it accepts a sync body. Drive checks the grant again before
+file access. Version 0.1.0 lacks this preflight and cannot sync with this core.
 
 Use relative paths with slash separators. Revisions and IDs are opaque strings.
 Timestamps ending in Ns and version timestamps are Unix nanoseconds. Treat

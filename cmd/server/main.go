@@ -178,7 +178,7 @@ func fail(w http.ResponseWriter, status int, message string) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if r.URL.Path == "/sync" && r.Method == "POST" {
+	if (r.URL.Path == "/sync" || r.URL.Path == "/authorize") && r.Method == "POST" {
 		s.sync(w, r)
 		return
 	}
@@ -196,16 +196,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) sync(w http.ResponseWriter, r *http.Request) {
 	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || !drive.ValidID(secret) || len(r.Header.Values("Authorization")) != 1 || r.URL.RawQuery != "" {
+	if !ok || !drive.ValidID(secret) || len(r.Header.Values("Authorization")) != 1 || r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("Cookie")) != 0 {
 		fail(w, 401, "device unavailable")
 		return
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(secret)))
-	var request drive.Request
-	if drive.Decode(http.MaxBytesReader(w, r.Body, 6<<20), &request) != nil {
-		fail(w, 400, "invalid sync request")
-		return
-	}
 	// Revocation waits for accepted work. No subsequent request may start with a stale grant.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -217,6 +212,19 @@ func (s *server) sync(w http.ResponseWriter, r *http.Request) {
 	id, err := s.lookup(g.Owner.Username)
 	if err != nil || !sameOwner(id, g.Owner) || id.Epoch != g.Owner.Epoch {
 		fail(w, 403, "account access changed")
+		return
+	}
+	if r.URL.Path == "/authorize" {
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			fail(w, 400, "expected an empty request")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var request drive.Request
+	if drive.Decode(http.MaxBytesReader(w, r.Body, 6<<20), &request) != nil {
+		fail(w, 400, "invalid sync request")
 		return
 	}
 	v, err := s.execute(r.Context(), id, drive.Job{Root: g.Device.Folder, Identity: g.Identity, Device: g.Device.ID, Request: request})
