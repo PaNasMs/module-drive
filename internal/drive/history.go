@@ -154,14 +154,14 @@ func (f *folder) savedPath(key string) string {
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 4096))
 	path := string(data)
-	if err != nil || !valid(path) || digest(path) != key {
+	if err != nil || !f.allowed(path) || digest(path) != key {
 		return ""
 	}
 	return path
 }
 
 func (f *folder) browseHistory(r Request) (Result, error) {
-	if r.Offset < 0 || r.Path != "" && !valid(r.Path) {
+	if r.Offset < 0 || r.Path != "" && !f.allowed(r.Path) {
 		return Result{}, Invalid
 	}
 	stored, err := f.inventory(r.Path, true)
@@ -390,7 +390,7 @@ func (f *folder) mutate(parent *os.File, r Request) (Result, error) {
 		}
 		return published(parent, r.Path)
 	case "move":
-		if !valid(r.To) || r.Revision == "" {
+		if r.Revision == "" {
 			return Result{}, Invalid
 		}
 		dst, err := openAt(f.File, filepath.Dir(r.To), unix.O_DIRECTORY, 0)

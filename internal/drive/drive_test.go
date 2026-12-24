@@ -2,11 +2,14 @@ package drive
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -321,5 +324,148 @@ func TestReadChunkBoundaries(t *testing.T) {
 	end := runRequest(t, job, read)
 	if !end.Done || len(end.Data) != 0 {
 		t.Fatalf("end of file: %+v", end)
+	}
+}
+
+func TestCloudFolderContention(t *testing.T) {
+	job := testJob(t)
+	runRequest(t, job, Request{Op: "mkdir", Path: "cloud"})
+	runRequest(t, job, Request{Op: "mkdir", Path: "cloud/nested"})
+	file := putFile(t, job, "cloud/nested/doc", "", "old")
+	cursor := runRequest(t, job, Request{Op: "changes"}).Cursor
+	req := uploadRequest(file.Path, file.Revision, "local")
+	req.Data = []byte("local")
+	runRequest(t, job, req)
+	req.Op, req.Data = "commit", nil
+	dir := filepath.Join(job.Root, "cloud")
+	cloud, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cloud.Close()
+	fd := int(cloud.Fd())
+	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(job.Root, file.Path)); err != nil {
+		t.Fatal(err)
+	}
+	rejectRequest(t, job, Request{Op: "changes", Cursor: cursor}, Unavailable)
+	rejectRequest(t, job, req, Unavailable)
+	rejectRequest(t, job, Request{Op: "read", Path: file.Path, Revision: file.Revision}, Unavailable)
+	rejectRequest(t, job, Request{Op: "delete", Path: file.Path, Revision: file.Revision}, Unavailable)
+	other := putFile(t, job, "other", "", "outside")
+	rejectRequest(t, job, Request{Op: "move", Path: other.Path, Revision: other.Revision, To: "cloud/nested/moved"}, Unavailable)
+	for _, path := range []string{dir, filepath.Join(dir, "nested")} {
+		enrolled, err := Run(Job{Root: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejectRequest(t, Job{Root: path, Identity: enrolled.Identity}, Request{Op: "changes"}, Unavailable)
+	}
+	if err = os.WriteFile(filepath.Join(job.Root, file.Path), []byte("remote"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = syscall.Flock(fd, syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	rejectRequest(t, job, req, Conflict)
+	rejectRequest(t, job, Request{Op: "delete", Path: file.Path, Revision: file.Revision}, Conflict)
+	result := runRequest(t, job, Request{Op: "changes", Cursor: cursor})
+	for _, e := range result.Changes {
+		if e.Path == file.Path && !e.Deleted && e.Revision != file.Revision {
+			got := runRequest(t, job, Request{Op: "read", Path: e.Path, Revision: e.Revision})
+			if string(got.Data) != "remote" {
+				t.Fatal("remote edit lost")
+			}
+			return
+		}
+	}
+	t.Fatal("remote update missing")
+}
+
+func TestHomeAndCloudPolicy(t *testing.T) {
+	job := testJob(t)
+	job.Home = job.Root
+	for _, path := range []string{".ssh/key", "cloud/.panasms-cloud-access-id", "repo/.git/config", "repo/.git/objects/id", "cloud/.document", "repo/README"} {
+		absolute := filepath.Join(job.Root, path)
+		if err := os.MkdirAll(filepath.Dir(absolute), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(absolute, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := runRequest(t, job, Request{Op: "changes"})
+	visible := map[string]bool{}
+	for _, e := range result.Changes {
+		visible[e.Path] = true
+	}
+	if len(visible) != 4 || !visible["cloud/.document"] || !visible["repo/README"] {
+		t.Fatal(visible)
+	}
+	for _, path := range []string{".ssh/key", "repo/.git/config", "cloud/.panasms-cloud-access-id"} {
+		rejectRequest(t, job, Request{Op: "read", Path: path}, Invalid)
+		rejectRequest(t, job, Request{Op: "mkdir", Path: path}, Invalid)
+		rejectRequest(t, job, Request{Op: "move", Path: "repo/README", To: path}, Invalid)
+	}
+	roots := map[string]string{"/h/cloud": "both", "/h/mirrors/git": "github", "/h/photos": "download", "/h/upload": "upload"}
+	for path, want := range map[string]error{"/h/cloud/doc": nil, "/h/upload/doc": nil, "/h/cloud": Conflict, "/h/mirrors": Conflict, "/h/mirrors/git/sub/file": os.ErrPermission, "/h/photos/file": os.ErrPermission, "/h/photos2/file": nil} {
+		if err := checkCloud(roots, path); !errors.Is(err, want) {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+}
+
+func TestCloudRootsSocket(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "worker.sock")
+	if roots, err := cloudRoots(socket); err != nil || len(roots) != 0 {
+		t.Fatal(roots, err)
+	}
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for _, answer := range []string{`{"/home/test/cloud":"both"}`, `{"error":"unavailable"}`, `null`} {
+		done := make(chan error, 1)
+		go func() {
+			c, err := l.Accept()
+			if err != nil {
+				done <- err
+				return
+			}
+			defer c.Close()
+			var req map[string]string
+			if err = json.NewDecoder(c).Decode(&req); err != nil || req["mode"] != "sync-roots" {
+				done <- errors.New("bad request")
+				return
+			}
+			_, err = fmt.Fprintln(c, answer)
+			done <- err
+		}()
+		roots, err := cloudRoots(socket)
+		if send := <-done; send != nil {
+			t.Fatal(send)
+		}
+		if strings.Contains(answer, "both") {
+			if err != nil || roots["/home/test/cloud"] != "both" {
+				t.Fatal(roots, err)
+			}
+		} else if !errors.Is(err, Unavailable) {
+			t.Fatal(answer, err)
+		}
+	}
+}
+
+func TestHomeVisibilityChangeResetsCursor(t *testing.T) {
+	job := testJob(t)
+	putFile(t, job, ".profile", "", "private")
+	cursor := runRequest(t, job, Request{Op: "changes"}).Cursor
+	job.Home = job.Root
+	rejectRequest(t, job, Request{Op: "changes", Cursor: cursor}, Reset)
+	snapshot := runRequest(t, job, Request{Op: "changes"})
+	if len(snapshot.Changes) > 0 || snapshot.Cursor == cursor {
+		t.Fatal(snapshot)
 	}
 }

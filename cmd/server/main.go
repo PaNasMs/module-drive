@@ -77,6 +77,10 @@ func run(ctx context.Context, id auth.Identity, job drive.Job) (reply, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred, Pdeathsig: syscall.SIGKILL}
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	if filepath.Dir(job.Root) == "/home" && job.Root != u.HomeDir {
+		return reply{}, drive.Invalid
+	}
+	job.Home = u.HomeDir
 	raw, err := json.Marshal(job)
 	if err != nil {
 		return reply{}, err

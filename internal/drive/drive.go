@@ -58,6 +58,7 @@ func (p Policy) Valid() bool {
 }
 
 type Job struct {
+	Home     string
 	Root     string
 	Identity string
 	Device   string
@@ -100,7 +101,7 @@ func valid(path string) bool {
 		return false
 	}
 	for _, part := range strings.Split(path, "/") {
-		if strings.HasPrefix(part, ".panasms-") || len(part) > 255 {
+		if part == ".git" || strings.HasPrefix(part, ".panasms-") || len(part) > 255 {
 			return false
 		}
 	}
@@ -108,10 +109,15 @@ func valid(path string) bool {
 }
 
 type folder struct {
+	home bool
 	*os.File
 	private *os.File
 	device  string
 	policy  Policy
+}
+
+func (f *folder) allowed(path string) bool {
+	return valid(path) && !(f.home && strings.HasPrefix(path, "."))
 }
 
 func openAt(dir *os.File, name string, flags int, mode uint64) (*os.File, error) {
@@ -174,7 +180,7 @@ func openFolder(job Job) (*folder, string, error) {
 		private.Close()
 		return nil, "", Unavailable
 	}
-	f := &folder{root, private, job.Device, job.Policy}
+	f := &folder{job.Root == job.Home, root, private, job.Device, job.Policy}
 	root = nil
 	return f, id, nil
 }
@@ -202,11 +208,19 @@ func Run(job Job) (Result, error) {
 	if job.Panel && r.Op == "history" {
 		return f.browseHistory(r)
 	}
+	var locks folderLocks
+	defer locks.close()
 	if r.Op == "changes" {
+		if err = locks.parents(job.Root); err != nil {
+			return Result{}, err
+		}
 		return f.changes(r.Cursor)
 	}
-	if !valid(r.Path) || r.Revision != "" && !ValidID(r.Revision) {
+	if !f.allowed(r.Path) || r.Op == "move" && !f.allowed(r.To) || r.Revision != "" && !ValidID(r.Revision) {
 		return Result{}, Invalid
+	}
+	if err = locks.access(job); err != nil {
+		return Result{}, err
 	}
 	parent, err := openAt(f.File, filepath.Dir(r.Path), unix.O_DIRECTORY, 0)
 	if err != nil {

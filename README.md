@@ -111,6 +111,27 @@ or refresh the index. On 410 discard the cursor and compare a fresh snapshot
 before applying any deletions. Stop on access or storage errors. Retry 429
 and 503 with backoff.
 
+## Sharing folders with Cloud Sync
+
+Update Cloud Sync to 0.1.53 or later first. You can select your home directory
+in Drive and keep existing Cloud Sync tasks inside it. Drive skips hidden entries
+directly under your home, Git metadata and reserved PaNasMs files. Other hidden
+files inside ordinary subfolders stay visible. Review the folder before granting
+access to a device.
+
+Drive reads the local task paths and directions from the same Linux user's
+running Cloud Sync worker. It protects task roots and their parents against
+moves and deletion. Cloud-to-NAS copies are read-only through Drive. GitHub tasks
+allow writes when you enable auto-push for the checked-out branch. Only
+edits and deletions to tracked files go to GitHub. New files stay local. Keep both services running for these checks.
+
+Two-way folders allow edits in either direction. A deletion can propagate to
+the cloud. The Cloud Sync account policy applies to simultaneous edits on the
+NAS and in the cloud. A Drive client with a stale revision must handle 409.
+During a transfer, requests that need the busy folder can return 503. Retry
+with backoff and the same cursor or revision. A scan that encounters a lock
+returns no changes. Other folders remain available for individual operations.
+
 ## Storage and limits
 
 Drive scans metadata on each changes request. No timer wakes idle disks.
@@ -121,7 +142,7 @@ An incomplete scan publishes no changes. The device must re-enroll if
 the selected root or its private directory changes identity.
 
 The hidden `.panasms-drive-<uid>` directory on that volume contains the
-index, pending uploads and saved versions. Exclude it from other sync jobs.
+index, pending uploads and saved versions. Cloud Sync 0.1.53 and later automatically skip it. Exclude it from other sync jobs.
 Keep it private. The server saves versions for replacements and deletions
 made through Drive. External changes between scans can go unobserved.
 History follows the original path. Recover files into an existing parent.
