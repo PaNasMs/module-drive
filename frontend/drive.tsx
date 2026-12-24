@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import {
   mdiRefresh,
+  mdiOpenInNew,
   mdiViewDashboardOutline,
   mdiFolderOutline,
   mdiDevices,
@@ -289,7 +290,20 @@ function Page() {
         />
         <div className="section-content">
           <section className="drive-panel" aria-labelledby="drive-heading">
-            <h2 id="drive-heading">{t(part)}</h2>
+            <div className="drive-row drive-heading">
+              <h2 id="drive-heading">{t(part)}</h2>
+              {!denied && (part === 'overview' || part === 'devices') && (
+                <a
+                  className="drive-download"
+                  href="https://github.com/PaNasMs/drive-client/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t('downloadClient')}
+                  <Icon path={mdiOpenInNew} size={18} />
+                </a>
+              )}
+            </div>
             {query.isPending && <Notice>{t('loading')}</Notice>}
             {query.error && (
               <Notice error>

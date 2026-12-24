@@ -2,7 +2,7 @@
   "id": "drive",
   "title": "PaNas Drive",
   "description": "Manage synced folders and devices, review activity and restore earlier file versions.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "api": 1,
   "core": ">=0.2.41,<0.3.0",
   "architecture": "arm64",
