@@ -41,24 +41,45 @@ type Request struct {
 	Cursor   string `json:"cursor,omitempty"`
 }
 
+type Policy struct {
+	MaxUploadGiB int `json:"maxUploadGiB"`
+	BudgetGiB    int `json:"budgetGiB"`
+	KeepVersions int `json:"keepVersions"`
+}
+
+func DefaultPolicy() Policy {
+	return Policy{MaxUploadGiB: 64, BudgetGiB: 128}
+}
+
+func (p Policy) Valid() bool {
+	return p.MaxUploadGiB >= 1 && p.MaxUploadGiB <= 64 &&
+		p.BudgetGiB >= p.MaxUploadGiB && p.BudgetGiB <= 128 &&
+		p.KeepVersions >= 0 && p.KeepVersions <= 1000
+}
+
 type Job struct {
 	Root     string
 	Identity string
 	Device   string
 	Request  Request
+	Panel    bool
+	Policy   Policy
 }
 
 type Result struct {
-	Identity string    `json:"identity,omitempty"`
-	Entry    *Entry    `json:"entry,omitempty"`
-	Changes  []Entry   `json:"changes,omitempty"`
-	Cursor   string    `json:"cursor,omitempty"`
-	More     bool      `json:"more,omitempty"`
-	Versions []Version `json:"versions,omitempty"`
-	Offset   int64     `json:"offset"`
-	Done     bool      `json:"done,omitempty"`
-	Data     []byte    `json:"data,omitempty"`
-	SHA256   string    `json:"sha256,omitempty"`
+	Identity string        `json:"identity,omitempty"`
+	Entry    *Entry        `json:"entry,omitempty"`
+	Changes  []Entry       `json:"changes,omitempty"`
+	Cursor   string        `json:"cursor,omitempty"`
+	More     bool          `json:"more,omitempty"`
+	Versions []Version     `json:"versions,omitempty"`
+	History  []HistoryItem `json:"history,omitempty"`
+	Used     int64         `json:"used"`
+	Legacy   bool          `json:"legacy,omitempty"`
+	Offset   int64         `json:"offset"`
+	Done     bool          `json:"done,omitempty"`
+	Data     []byte        `json:"data,omitempty"`
+	SHA256   string        `json:"sha256,omitempty"`
 }
 
 func RandomID() string {
@@ -90,6 +111,7 @@ type folder struct {
 	*os.File
 	private *os.File
 	device  string
+	policy  Policy
 }
 
 func openAt(dir *os.File, name string, flags int, mode uint64) (*os.File, error) {
@@ -152,28 +174,34 @@ func openFolder(job Job) (*folder, string, error) {
 		private.Close()
 		return nil, "", Unavailable
 	}
-	f := &folder{root, private, job.Device}
+	f := &folder{root, private, job.Device, job.Policy}
 	root = nil
 	return f, id, nil
 }
 
 func Run(job Job) (Result, error) {
+	if job.Policy == (Policy{}) {
+		job.Policy = DefaultPolicy()
+	}
+	if !job.Policy.Valid() || job.Identity == "" && job.Request.Op != "" {
+		return Result{}, Invalid
+	}
 	f, id, err := openFolder(job)
 	if err != nil {
 		return Result{}, err
 	}
 	defer f.Close()
 	defer f.private.Close()
-	if job.Identity == "" {
-		if job.Request.Op != "" {
-			return Result{}, Invalid
-		}
+	if job.Identity == "" || job.Panel && job.Request.Op == "check" {
 		return Result{Identity: id}, nil
 	}
 	if err := unix.Flock(int(f.private.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return Result{}, Unavailable
 	}
 	r := job.Request
+	if job.Panel && r.Op == "history" {
+		return f.browseHistory(r)
+	}
 	if r.Op == "changes" {
 		return f.changes(r.Cursor)
 	}

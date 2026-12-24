@@ -94,11 +94,13 @@ func run(ctx context.Context, id auth.Identity, job drive.Job) (reply, error) {
 }
 
 type server struct {
-	dir     string
-	lookup  func(string) (auth.Identity, error)
-	execute func(context.Context, auth.Identity, drive.Job) (reply, error)
-	mu      sync.RWMutex
-	devices map[string]grant
+	dir      string
+	lookup   func(string) (auth.Identity, error)
+	execute  func(context.Context, auth.Identity, drive.Job) (reply, error)
+	mu       sync.RWMutex
+	devices  map[string]grant
+	accounts map[string]account
+	logMu    sync.Mutex
 }
 
 type device struct {
@@ -139,26 +141,35 @@ func load(dir string) (*server, error) {
 			return nil, drive.Unavailable
 		}
 	}
+	if err := s.loadAccounts(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
 func (s *server) save(next map[string]grant) error {
-	file, err := os.CreateTemp(s.dir, "devices-")
+	return s.persist("devices.json", next, func() { s.devices = next })
+}
+
+func (s *server) persist(name string, state any, commit func()) error {
+	file, err := os.CreateTemp(s.dir, "drive-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if err = json.NewEncoder(file).Encode(next); err != nil {
+	if err = json.NewEncoder(file).Encode(state); err != nil {
 		return err
 	}
 	if err = file.Sync(); err != nil {
 		return err
 	}
-	if err = os.Rename(file.Name(), filepath.Join(s.dir, "devices.json")); err != nil {
+	if err = os.Rename(file.Name(), filepath.Join(s.dir, name)); err != nil {
 		return err
 	}
-	s.devices = next
+	if commit != nil {
+		commit()
+	}
 	parent, err := os.Open(s.dir)
 	if err != nil {
 		return err
@@ -182,16 +193,40 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.sync(w, r)
 		return
 	}
-	if r.URL.Path != "/devices" {
-		fail(w, 404, "unknown route")
-		return
-	}
 	id, err := s.lookup(r.URL.Query().Get("user"))
 	if err != nil {
 		fail(w, 403, "access denied")
 		return
 	}
-	s.devicesAPI(w, r, id)
+	switch r.URL.Path {
+	case "/devices":
+		s.devicesAPI(w, r, id)
+		return
+	case "/panel":
+		if r.Method == "GET" {
+			s.panelAPI(w, id)
+			return
+		}
+	case "/folders":
+		if r.Method == "POST" || r.Method == "DELETE" {
+			s.foldersAPI(w, r, id)
+			return
+		}
+	case "/settings":
+		if r.Method == "POST" {
+			s.settingsAPI(w, r, id)
+			return
+		}
+	case "/history", "/restore":
+		if r.Method == "POST" {
+			s.versionsAPI(w, r, id)
+			return
+		}
+	default:
+		fail(w, 404, "unknown route")
+		return
+	}
+	fail(w, 405, "unsupported method")
 }
 
 func (s *server) sync(w http.ResponseWriter, r *http.Request) {
@@ -227,16 +262,11 @@ func (s *server) sync(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid sync request")
 		return
 	}
-	v, err := s.execute(r.Context(), id, drive.Job{Root: g.Device.Folder, Identity: g.Identity, Device: g.Device.ID, Request: request})
-	if err != nil {
-		fail(w, 503, "file worker unavailable")
+	if len(request.Path) > 4095 || request.Op == "history" || request.Op == "check" {
+		fail(w, 400, "invalid sync request")
 		return
 	}
-	if v.Error != "" {
-		fail(w, v.Status, v.Error)
-		return
-	}
-	send(w, v.Status, v.Result)
+	s.operation(w, r, id, drive.Job{Root: g.Device.Folder, Identity: g.Identity, Device: g.Device.ID, Policy: s.account(id).Settings, Request: request}, g.Device.Name)
 }
 
 func main() {
