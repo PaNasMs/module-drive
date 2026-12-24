@@ -3,8 +3,9 @@
 PaNas Drive synchronizes selected folders on a [PaNasMs](https://github.com/PaNasMs/panasms) NAS.
 Install the signed package for your architecture through Modules. The server requires
 core 0.2.41 or later in the 0.2 series. Open **Sections → PaNas Drive** or
-visit `/drive/overview`. The NAS panel manages synchronization. Desktop and
-mobile clients are separate projects.
+visit `/drive/overview`. The NAS panel manages synchronization. Use the download link in
+**Overview** or **Devices** to open [desktop releases](https://github.com/PaNasMs/drive-client/releases)
+for Linux, Windows and macOS.
 
 Files stay in their original folders. A sync request can see changes made through
 Files, SMB or the local filesystem. Each device uses its own revocable credential

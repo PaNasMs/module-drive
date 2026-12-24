@@ -11,8 +11,20 @@
   overflow-wrap: anywhere;
   max-width: 72rem;
 }
-.drive-panel h2 {
-  margin: 0 0 var(--space-4);
+.drive-heading {
+  margin-bottom: var(--space-4);
+}
+.drive-heading h2 {
+  margin: 0;
+}
+.drive-download {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control);
+}
+.drive-download svg {
+  flex: none;
 }
 .drive-panel h3,
 .drive-dialog p,
