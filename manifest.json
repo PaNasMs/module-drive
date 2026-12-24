@@ -2,7 +2,7 @@
   "id": "drive",
   "title": "PaNas Drive",
   "description": "Sync selected NAS folders through the Drive API and recover previous file versions.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "api": 1,
   "core": ">=0.2.41,<0.3.0",
   "architecture": "arm64",

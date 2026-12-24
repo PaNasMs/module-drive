@@ -47,7 +47,7 @@ func call(t *testing.T, s *server, method, path, body, token string, want int) s
 	}
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, req)
-	if w.Code != want || w.Header().Get("Cache-Control") != "no-store" || !json.Valid(w.Body.Bytes()) {
+	if w.Code != want || w.Header().Get("Cache-Control") != "no-store" || (want != 204 && !json.Valid(w.Body.Bytes())) || (want == 204 && w.Body.Len() != 0) {
 		t.Fatalf("%s %s got %d expected %d", method, path, w.Code, want)
 	}
 	return w.Body.String()
@@ -78,6 +78,10 @@ func TestGrantsSurviveRestartAndRevoke(t *testing.T) {
 		t.Fatal("grant storage")
 	}
 	s = testServer(t, dir, root)
+	call(t, s, "POST", "/authorize", "", reg.Token, 204)
+	call(t, s, "POST", "/authorize", "", drive.RandomID(), 401)
+	call(t, s, "POST", "/authorize?user=alice", "", reg.Token, 401)
+	call(t, s, "POST", "/authorize", changes, reg.Token, 400)
 	call(t, s, "POST", "/sync", changes, "", 401)
 	call(t, s, "POST", "/sync", changes, drive.RandomID(), 401)
 	call(t, s, "POST", "/sync?user=bob", changes, reg.Token, 401)
@@ -94,9 +98,11 @@ func TestGrantsSurviveRestartAndRevoke(t *testing.T) {
 	call(t, s, "DELETE", "/devices?user=bob", revoke, "", 404)
 	lookup := s.lookup
 	s.lookup = func(user string) (auth.Identity, error) { id, err := lookup(user); id.Epoch = "new"; return id, err }
+	call(t, s, "POST", "/authorize", "", reg.Token, 403)
 	call(t, s, "POST", "/sync", changes, reg.Token, 403)
 	s.lookup = lookup
 	call(t, s, "DELETE", panel, revoke, "", 200)
+	call(t, testServer(t, dir, root), "POST", "/authorize", "", reg.Token, 401)
 	call(t, testServer(t, dir, root), "POST", "/sync", changes, reg.Token, 401)
 }
 
