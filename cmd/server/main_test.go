@@ -118,3 +118,11 @@ func TestCorruptStateFailsClosed(t *testing.T) {
 		t.Fatal("accepted corrupt device registry")
 	}
 }
+
+func TestHomeRootShape(t *testing.T) {
+	for path, want := range map[string]bool{"/home": false, "/home/alice": true, "/home/.hidden": false, "/srv/volume": false, "/srv/volume/home/alice": true} {
+		if allowedFolder(path) != want {
+			t.Fatal(path)
+		}
+	}
+}

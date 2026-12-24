@@ -19,7 +19,7 @@ func allowedFolder(path string) bool {
 		return false
 	}
 	parts := strings.Split(path, "/")
-	if len(parts) < 4 {
+	if len(parts) < 4 && !(len(parts) == 3 && parts[1] == "home" && parts[2] != "") {
 		return false
 	}
 	switch parts[1] {

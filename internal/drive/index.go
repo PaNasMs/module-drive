@@ -99,7 +99,10 @@ func (idx *index) record(e Entry) {
 }
 
 // A partial walk can never authorize deletions. Publish only a complete scan.
-func scan(dir *os.File, base string, idx *index, seen map[string]bool) error {
+func (f *folder) scan(dir *os.File, base string, idx *index, seen map[string]bool) error {
+	if err := share(dir); err != nil {
+		return err
+	}
 	before, err := inspect(dir)
 	if err != nil {
 		return err
@@ -113,7 +116,7 @@ func scan(dir *os.File, base string, idx *index, seen map[string]bool) error {
 			return err
 		}
 		for _, name := range names {
-			if strings.HasPrefix(name, ".panasms-") {
+			if name == ".git" || strings.HasPrefix(name, ".panasms-") || f.home && base == "" && strings.HasPrefix(name, ".") {
 				continue
 			}
 			path := filepath.Join(base, name)
@@ -141,7 +144,7 @@ func scan(dir *os.File, base string, idx *index, seen map[string]bool) error {
 				if err != nil {
 					return Unavailable
 				}
-				err = scan(child, path, idx, seen)
+				err = f.scan(child, path, idx, seen)
 				child.Close()
 				if err != nil {
 					return err
@@ -161,6 +164,16 @@ func (f *folder) changes(cursor string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// A change of visibility must never be published as a user deletion.
+	for path := range idx.Entries {
+		if !f.allowed(path) {
+			idx = index{RandomID(), 0, map[string]Entry{}}
+			if cursor != "" {
+				return Result{}, Reset
+			}
+			break
+		}
+	}
 	var since uint64
 	if cursor != "" {
 		gen, n, ok := strings.Cut(cursor, ":")
@@ -171,7 +184,7 @@ func (f *folder) changes(cursor string) (Result, error) {
 	}
 	previous := idx.Last
 	seen := map[string]bool{}
-	if err = scan(f.File, "", &idx, seen); err != nil {
+	if err = f.scan(f.File, "", &idx, seen); err != nil {
 		return Result{}, err
 	}
 	for path, e := range idx.Entries {
