@@ -1,0 +1,20 @@
+{
+  "id": "drive",
+  "title": "PaNas Drive",
+  "description": "Sync selected NAS folders through the Drive API and recover previous file versions.",
+  "version": "0.1.0",
+  "api": 1,
+  "core": ">=0.2.41,<0.3.0",
+  "architecture": "arm64",
+  "signer": "panasms-ci",
+  "service": "bin/server",
+  "memberAccess": true,
+  "dependencies": {},
+  "packages": {},
+  "license": "SUL-1.0",
+  "translations": {
+    "en": { "title": "PaNas Drive", "description": "Sync selected NAS folders through the Drive API and recover previous file versions." },
+    "ru": { "title": "PaNas Drive", "description": "Синхронизация выбранных папок NAS через API Drive и восстановление версий файлов." },
+    "uk": { "title": "PaNas Drive", "description": "Синхронізація вибраних папок NAS через API Drive і відновлення версій файлів." }
+  }
+}

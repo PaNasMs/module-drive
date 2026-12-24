@@ -1,2 +1,108 @@
-# module-drive
-PaNas Drive server for folder synchronization on PaNasMs
+# PaNas Drive server
+
+PaNas Drive synchronizes selected folders on a [PaNasMs](https://github.com/PaNasMs/panasms) NAS.
+Install the signed package for your architecture through Modules. The server requires
+core 0.2.41 or later in the 0.2 series. This release has an API only. It registers
+with the shell without adding a launcher. It includes no desktop or mobile app.
+
+Files stay in their original folders. A sync request can see changes made through
+Files, SMB or the local filesystem. Each device uses its own revocable credential
+for one folder. For remote use, provide a verified HTTPS address through your own
+reverse proxy or private network. The module needs no central relay and opens no
+TCP port. Keep device management on a trusted network. A public proxy for sync
+only needs the exact device route.
+
+## Enroll and revoke a device
+
+Use a signed-in panel session for `/api/v1/module-api/drive/devices`. The core
+provides the username. Send JSON, the matching Origin and `X-PaNasMs-Request: 1`
+on mutations. Use a separate credential for each device and folder pair.
+
+- POST accepts `{"name":"Laptop","folder":"/srv/data/Documents"}`. Choose an existing,
+  writable subdirectory under a home or data volume in /home, /srv, /mnt or /media.
+  The response contains a device record and a one-time display of its token.
+  Save the token in the system key store. A token grants read and write access.
+- GET lists your device IDs, names, folders and registration times. It omits tokens.
+- DELETE accepts `{"id":"<device ID>"}`. Revocation waits for accepted operations
+  and prevents new ones. Previously downloaded files stay on the device.
+
+The module keeps token digests and grants under `/var/lib/panasms-drive` with
+root-only permissions. Each operation checks the current panel account and runs a
+worker with that user's Linux credentials. A changed account identity or epoch
+requires enrollment again. Revoke devices before uninstalling. A reinstall may
+reuse persistent grants.
+
+## Synchronize
+
+Send JSON to `POST /api/v1/drive/sync`. Include `Authorization: Bearer <token>`,
+`Content-Type: application/json`, `X-PaNasMs-Request: 1` and the matching Origin.
+Omit cookies and query parameters. If a proxy terminates HTTPS, validate the
+external origin before translating it to the core listener's origin.
+
+Use relative paths with slash separators. Revisions and IDs are opaque strings.
+Timestamps ending in Ns and version timestamps are Unix nanoseconds. Treat
+omitted arrays as empty, omitted flags as false and absent data as zero bytes.
+
+| op | Request and result |
+| --- | --- |
+| changes | Start with `{"op":"changes"}`. Persist the returned cursor after processing the page. Send it as `cursor` on the next call. Continue while `more` is true. |
+| read | Send path, revision and byte offset. Decode base64 data, verify the chunk's SHA-256 and continue at the returned offset until done. |
+| mkdir | Send a new path. Create parents first. |
+| move | Send path, revision and to. The destination must be absent. |
+| upload | Send path, size, lowercase SHA-256 of the entire file, offset and base64 data. Include the current revision for a replacement. Each decoded chunk can contain up to 4 MiB. |
+| status | Send the same path, size, sha256 and base revision. Resume at the returned offset. A matching published file returns done. |
+| commit | Send the same upload identity without data. Empty files need only commit. The server verifies the digest before publishing. |
+| cancel | Discard the pending bytes for that device and upload identity. |
+| delete | Send path and revision. Files move into history. Directories must be empty. |
+| versions | Send path. The response lists the saved versions at this path, newest first. |
+| restore | Send path, version ID in `version` and the current revision if replacing a file. Restore a deleted file by omitting revision. |
+
+Example request sequence for a new file containing the three bytes `abc`.
+
+```json
+{"op":"upload","path":"example.txt","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","offset":0,"data":"YWJj"}
+```
+
+```json
+{"op":"commit","path":"example.txt","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+```
+
+A 409 means the client must reconcile. Preserve a local edit under a separate
+name and compare it with the latest NAS revision before retrying. Never retry
+a delete with a newer revision automatically. On a lost response check status
+or refresh the index. On 410 discard the cursor and compare a fresh snapshot
+before applying any deletions. Stop on access or storage errors. Retry 429
+and 503 with backoff.
+
+## Storage and limits
+
+Drive scans metadata on each changes request. No timer wakes idle disks.
+A compact journal keeps the latest state per path and deletion records,
+with up to 512 entries per response. A move preserves the file ID and
+appears as a deletion and a new path. A replacement can change the file ID.
+An incomplete scan publishes no changes. The device must re-enroll if
+the selected root or its private directory changes identity.
+
+The hidden `.panasms-drive-<uid>` directory on that volume contains the
+index, pending uploads and saved versions. Exclude it from other sync jobs.
+Keep it private. The server saves versions for replacements and deletions
+made through Drive. External changes between scans can go unobserved.
+History follows the original path. Recover files into an existing parent.
+Keep a separate backup for disk failures.
+
+This release targets regular files and directories on Linux filesystems with
+openat2 and renameat2 support. Links, special files, nested mounts and reserved
+`.panasms-` paths are unsupported. An unsupported entry can block a scan.
+Published files start with private permissions. The folder limit is 100,000
+live entries with a 96 MiB index. Uploads are limited to 64 GiB each.
+Staging and history share a 128 GiB budget per user and folder. A full
+budget stops new writes with 507. Cancel unused uploads. Automatic expiration
+is disabled. Each worker has 110 seconds for one request, including a scan
+or final digest check. Large folders and files need testing on the target NAS.
+
+## Development
+
+Use Go 1.26 or newer on Linux. Run `sh scripts/build.sh` for race tests, vet,
+a static server binary and an unsigned archive for the current architecture.
+Tag builds publish both architectures. The [registry](https://github.com/PaNasMs/module-registry)
+verifies and signs release payloads.
