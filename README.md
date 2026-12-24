@@ -121,8 +121,9 @@ access to a device.
 
 Drive reads the local task paths and directions from the same Linux user's
 running Cloud Sync worker. It protects task roots and their parents against
-moves and deletion. GitHub and cloud-to-NAS copies are read-only through
-Drive. Keep both services running for these checks.
+moves and deletion. Cloud-to-NAS copies are read-only through Drive. GitHub tasks
+allow writes when you enable auto-push for the checked-out branch. Only
+edits and deletions to tracked files go to GitHub. New files stay local. Keep both services running for these checks.
 
 Two-way folders allow edits in either direction. A deletion can propagate to
 the cloud. The Cloud Sync account policy applies to simultaneous edits on the
